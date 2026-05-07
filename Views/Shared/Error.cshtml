@@ -1,0 +1,15 @@
+@{
+    ViewData["Title"] = "Error";
+}
+
+<div class="page">
+    <header class="masthead">
+        <span class="eyebrow">Error · 500</span>
+        <h1 class="title">Something broke.</h1>
+        <p class="subtitle">
+            An unexpected error occurred while processing your request. The forecast
+            anchors on live data, and one of the upstreams may be unreachable.
+        </p>
+        <a href="@Url.Action("Index", "Home")" class="btn">Return home</a>
+    </header>
+</div>

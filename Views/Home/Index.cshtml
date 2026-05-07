@@ -1,0 +1,390 @@
+@model GasForecast.Models.ForecastViewModel
+@{
+    ViewData["Title"] = "Gas Price Forecast";
+
+    // Helper: format currency like "$3.142"
+    string Usd(decimal v) => "$" + v.ToString("F3");
+    string Usd2(decimal v) => "$" + v.ToString("F2");
+
+    var pctChange = Model.Forecast.Count > 0 && Model.CurrentPrice.AnchorPrice > 0
+        ? (Model.Forecast[^1].Price - Model.CurrentPrice.AnchorPrice) / Model.CurrentPrice.AnchorPrice * 100m
+        : 0m;
+
+    var anchor = Model.CurrentPrice.AnchorPrice;
+    var aaa = Model.CurrentPrice.Aaa;
+    var eia = Model.CurrentPrice.Eia;
+}
+
+<div class="page">
+    <header class="masthead">
+        <div class="eyebrow-row">
+            <span class="eyebrow">EIA Series · EMM_EPMR_PTE_NUS_DPG · Live current price</span>
+            <span class="dateline mono">@DateTime.UtcNow.ToString("dddd, MMMM d, yyyy")</span>
+        </div>
+        <h1 class="title">The Pump</h1>
+        <p class="subtitle">A live forecast of U.S. retail gasoline prices, anchored on real-time data.</p>
+    </header>
+
+    <!-- ============================================================
+         CURRENT PRICE BLOCK - this is what the user requested:
+         the app fetches the live price first and uses it as the
+         anchor for predictions.
+         ============================================================ -->
+    <section class="current-price-section">
+        <div class="eyebrow">§ Current price · live</div>
+
+        <div class="anchor-row">
+            <div class="anchor-main">
+                <div class="anchor-label">National average · @Model.CurrentPrice.AnchorSource</div>
+                @if (anchor > 0)
+                {
+                    <div class="anchor-value">@Usd(anchor)</div>
+                }
+                else
+                {
+                    <div class="anchor-value muted">unavailable</div>
+                }
+                <div class="anchor-sub">per gallon, regular grade · used as forecast anchor</div>
+            </div>
+
+            <div class="source-grid">
+                <!-- AAA card -->
+                <div class="source-card @(aaa?.Error == null && aaa?.Price > 0 ? "ok" : "fail")">
+                    <div class="src-head">
+                        <span class="src-name">AAA</span>
+                        <span class="src-badge">DAILY</span>
+                        @if (aaa?.FromCache == true) { <span class="src-cache">cached</span> }
+                    </div>
+                    @if (aaa?.Error == null && aaa?.Price > 0)
+                    {
+                        <div class="src-price">@Usd(aaa.Price)</div>
+                        <div class="src-asof">as of @aaa.AsOf.ToString("MMM d, yyyy")</div>
+                    }
+                    else
+                    {
+                        <div class="src-price muted">--</div>
+                        <div class="src-asof err">@(aaa?.Error ?? "no data")</div>
+                    }
+                </div>
+
+                <!-- EIA card -->
+                <div class="source-card @(eia?.Error == null && eia?.Price > 0 ? "ok" : "fail")">
+                    <div class="src-head">
+                        <span class="src-name">EIA</span>
+                        <span class="src-badge">WEEKLY</span>
+                        @if (eia?.FromCache == true) { <span class="src-cache">cached</span> }
+                    </div>
+                    @if (eia?.Error == null && eia?.Price > 0)
+                    {
+                        <div class="src-price">@Usd(eia.Price)</div>
+                        <div class="src-asof">week ending @eia.AsOf.ToString("MMM d, yyyy")</div>
+                    }
+                    else
+                    {
+                        <div class="src-price muted">--</div>
+                        <div class="src-asof err">@(eia?.Error ?? "no data")</div>
+                    }
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================================
+         HEADLINE STATS
+         ============================================================ -->
+    <section class="stats-row">
+        <div class="stat">
+            <div class="stat-label">Year over year</div>
+            <div class="stat-value @(Model.YearOverYearPct >= 0 ? "neg" : "pos")">
+                @(Model.YearOverYearPct >= 0 ? "+" : "")@Model.YearOverYearPct.ToString("F1")%
+            </div>
+            <div class="stat-sub">vs. same week last year</div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">1-year average</div>
+            <div class="stat-value">@Usd2(Model.OneYearAverage)</div>
+            <div class="stat-sub">trailing 52 weeks</div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">Forecast · @Model.Parameters.HorizonWeeks weeks</div>
+            <div class="stat-value @(pctChange >= 0 ? "neg" : "pos")">
+                @if (Model.Forecast.Count > 0) { @Usd(Model.Forecast[^1].Price) } else { <span>--</span> }
+            </div>
+            <div class="stat-sub">
+                @if (anchor > 0 && Model.Forecast.Count > 0)
+                {
+                    <span>@(pctChange >= 0 ? "+" : "")@pctChange.ToString("F1")% from current</span>
+                }
+            </div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">Backtest accuracy</div>
+            <div class="stat-value">@((Model.Backtest.MedianAbsolutePctError * 100).ToString("F1"))%</div>
+            <div class="stat-sub">median error · 12-week horizon</div>
+        </div>
+    </section>
+
+    <!-- ============================================================
+         CHART
+         ============================================================ -->
+    <section class="chart-section">
+        <div class="section-head">
+            <div>
+                <div class="eyebrow">Figure 01</div>
+                <h2>Recent history & forecast envelope</h2>
+                <p class="cap">
+                    Solid line: actuals. Amber dashed: model forecast. Shaded band: 80% prediction interval.
+                </p>
+            </div>
+        </div>
+        <div class="chart-wrap">
+            <canvas id="forecastChart"></canvas>
+        </div>
+    </section>
+
+    <!-- ============================================================
+         CONTROLS - GET form re-renders the page server-side
+         ============================================================ -->
+    <section class="two-col">
+        <form method="get" asp-action="Index" class="controls">
+            <div class="eyebrow">§ Forecast parameters</div>
+            <h2>Tune the assumptions</h2>
+
+            <div class="control">
+                <label for="horizon">Forecast horizon <span class="hint">weeks ahead</span></label>
+                <input id="horizon" name="horizon" type="range" min="4" max="78" step="1"
+                       value="@Model.Parameters.HorizonWeeks" oninput="hOut.value=this.value+'w'">
+                <output id="hOut" class="readout">@Model.Parameters.HorizonWeeks w</output>
+            </div>
+
+            <div class="control">
+                <label for="trend">Trend window <span class="hint">recent weeks fit</span></label>
+                <input id="trend" name="trend" type="range" min="4" max="52" step="1"
+                       value="@Model.Parameters.TrendWindow" oninput="tOut.value=this.value+'w'">
+                <output id="tOut" class="readout">@Model.Parameters.TrendWindow w</output>
+            </div>
+
+            <div class="control">
+                <label for="shock">Crude oil shock <span class="hint">% change, ramped 8w</span></label>
+                <input id="shock" name="shock" type="range" min="-30" max="30" step="1"
+                       value="@Model.Parameters.OilShockPct" oninput="sOut.value=(this.value>0?'+':'')+this.value+'%'">
+                <output id="sOut" class="readout">@(Model.Parameters.OilShockPct > 0 ? "+" : "")@Model.Parameters.OilShockPct.ToString("F0")%</output>
+            </div>
+
+            <div class="control">
+                <label for="sentiment">Market sentiment <span class="hint">bearish ←→ bullish</span></label>
+                <input id="sentiment" name="sentiment" type="range" min="-1" max="1" step="0.1"
+                       value="@Model.Parameters.SentimentBias.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)"
+                       oninput="bOut.value=(this.value>0?'+':'')+(+this.value).toFixed(1)">
+                <output id="bOut" class="readout">@(Model.Parameters.SentimentBias > 0 ? "+" : "")@Model.Parameters.SentimentBias.ToString("F1")</output>
+            </div>
+
+            <div class="btn-row">
+                <button type="submit" class="btn primary">Apply</button>
+                <a href="@Url.Action("Index")" class="btn">Reset</a>
+            </div>
+        </form>
+
+        <div class="methodology">
+            <div class="eyebrow">§ Methodology</div>
+            <h2>How the forecast works</h2>
+            <p>
+                The model blends three signals derived from the historical EIA series.
+                <strong>Recent momentum</strong> is a linear fit on the log price of the
+                trailing window (slope capped at ±1.5%/week so single shocks aren't naively
+                extrapolated). <strong>Seasonality</strong> applies the average week-of-year
+                deviation observed across thirty-six years.
+                <strong>Mean reversion</strong> pulls longer-horizon forecasts toward the
+                trailing 12-month average with a half-life around 13 weeks.
+            </p>
+            <p>
+                The forecast anchors on the freshest available current price — typically AAA's
+                daily reading. Confidence bands derive from realized log-volatility scaled by
+                √horizon.
+            </p>
+            <div class="callout">
+                <div class="eyebrow">Walk-forward backtest · 12-week horizon</div>
+                <div class="callout-grid">
+                    <div>
+                        <div class="callout-num">@((Model.Backtest.MedianAbsolutePctError * 100).ToString("F1"))%</div>
+                        <div class="callout-lbl">Median absolute error</div>
+                    </div>
+                    <div>
+                        <div class="callout-num">@((Model.Backtest.MeanAbsolutePctError * 100).ToString("F1"))%</div>
+                        <div class="callout-lbl">MAPE</div>
+                    </div>
+                    <div>
+                        <div class="callout-num">@Model.Backtest.Samples</div>
+                        <div class="callout-lbl">Samples</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================================
+         FORECAST TABLE
+         ============================================================ -->
+    <section class="forecast-table">
+        <div class="eyebrow">§ Tabular forecast</div>
+        <h2>Week-by-week projection</h2>
+        <div class="grid">
+            @{
+                var step = Math.Max(1, Model.Forecast.Count / 12);
+            }
+            @for (int i = 0; i < Model.Forecast.Count; i++)
+            {
+                if (i % step == 0 || i == Model.Forecast.Count - 1)
+                {
+                    var f = Model.Forecast[i];
+                    <div class="cell">
+                        <div class="cell-date mono">@f.Date.ToString("MMM d, yyyy").ToUpperInvariant()</div>
+                        <div class="cell-price">@Usd(f.Price)</div>
+                        <div class="cell-band mono">@Usd2(f.Lower) – @Usd2(f.Upper)</div>
+                    </div>
+                }
+            }
+        </div>
+    </section>
+
+    <footer class="colophon">
+        <div class="cleft">
+            <strong>A note on what this is, and isn't.</strong>
+            Real-world gas-price forecasting incorporates crude futures, refinery utilization,
+            inventory builds, FX, geopolitics, and many other inputs the EIA itself models.
+            This app uses two upstream signals (AAA daily, EIA weekly) plus one historical time
+            series and a transparent blend of trend, season, and reversion. It's meant for
+            exploration and intuition — not procurement decisions.
+        </div>
+        <div class="cright mono">
+            HISTORY: @Model.LatestHistoricalDate.ToString("MMM yyyy")<br>
+            ANCHOR: @Model.CurrentPrice.AnchorSource<br>
+            SOURCE: U.S. EIA + AAA
+        </div>
+    </footer>
+</div>
+
+@section Scripts {
+<script>
+    // Server-rendered data passed to the chart
+    const HISTORY = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(
+        Model.RecentHistory.Select(p => new { d = p.Date.ToString("yyyy-MM-dd"), p = p.Price })
+    ));
+    const FORECAST = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(
+        Model.Forecast.Select(f => new {
+            d = f.Date.ToString("yyyy-MM-dd"),
+            p = f.Price,
+            lo = f.Lower,
+            hi = f.Upper
+        })
+    ));
+    const ANCHOR_DATE = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(
+        (Model.CurrentPrice.Aaa?.AsOf ?? Model.CurrentPrice.Eia?.AsOf ?? Model.LatestHistoricalDate).ToString("yyyy-MM-dd")
+    ));
+    const ANCHOR_PRICE = @Model.CurrentPrice.AnchorPrice.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    (function () {
+        const ctx = document.getElementById('forecastChart');
+        if (!ctx) return;
+
+        // Build datasets:
+        //  1. Historical actuals
+        //  2. Forecast central line (with anchor as first point so it visually connects)
+        //  3. Upper band
+        //  4. Lower band (filled to upper)
+
+        const histPoints = HISTORY.map(r => ({ x: r.d, y: r.p }));
+        const fcPoints = [{ x: ANCHOR_DATE, y: ANCHOR_PRICE }, ...FORECAST.map(r => ({ x: r.d, y: r.p }))];
+        const upper = [{ x: ANCHOR_DATE, y: ANCHOR_PRICE }, ...FORECAST.map(r => ({ x: r.d, y: r.hi }))];
+        const lower = [{ x: ANCHOR_DATE, y: ANCHOR_PRICE }, ...FORECAST.map(r => ({ x: r.d, y: r.lo }))];
+
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                datasets: [
+                    {
+                        label: 'Upper 80%',
+                        data: upper,
+                        borderColor: 'rgba(0,0,0,0)',
+                        backgroundColor: 'rgba(217, 119, 6, 0.18)',
+                        pointRadius: 0,
+                        fill: '+1',
+                        tension: 0.2,
+                        order: 3,
+                    },
+                    {
+                        label: 'Lower 80%',
+                        data: lower,
+                        borderColor: 'rgba(0,0,0,0)',
+                        backgroundColor: 'rgba(217, 119, 6, 0)',
+                        pointRadius: 0,
+                        fill: false,
+                        tension: 0.2,
+                        order: 2,
+                    },
+                    {
+                        label: 'Actual',
+                        data: histPoints,
+                        borderColor: '#1A1614',
+                        backgroundColor: '#1A1614',
+                        borderWidth: 1.6,
+                        pointRadius: 0,
+                        tension: 0.15,
+                        order: 0,
+                    },
+                    {
+                        label: 'Forecast',
+                        data: fcPoints,
+                        borderColor: '#D97706',
+                        backgroundColor: '#D97706',
+                        borderWidth: 2,
+                        borderDash: [5, 4],
+                        pointRadius: 0,
+                        tension: 0.15,
+                        order: 1,
+                    },
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'nearest', axis: 'x', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: '#FAF7F2',
+                        titleColor: '#1A1614',
+                        bodyColor: '#1A1614',
+                        borderColor: '#1A1614',
+                        borderWidth: 1,
+                        padding: 10,
+                        bodyFont: { family: "'JetBrains Mono', monospace", size: 12 },
+                        titleFont: { family: "'JetBrains Mono', monospace", size: 11 },
+                        cornerRadius: 0,
+                        displayColors: false,
+                        callbacks: {
+                            label: (c) => c.dataset.label + ': $' + c.parsed.y.toFixed(3)
+                        }
+                    },
+                },
+                scales: {
+                    x: {
+                        type: 'time',
+                        time: { unit: 'month', displayFormats: { month: "MMM ''yy" } },
+                        grid: { color: 'rgba(26,22,20,0.06)' },
+                        ticks: { color: '#5A524C', font: { family: "'JetBrains Mono', monospace", size: 10 }, maxRotation: 0 },
+                    },
+                    y: {
+                        grid: { color: 'rgba(26,22,20,0.08)' },
+                        ticks: {
+                            color: '#5A524C',
+                            font: { family: "'JetBrains Mono', monospace", size: 10 },
+                            callback: (v) => '$' + v.toFixed(2),
+                        },
+                    }
+                }
+            }
+        });
+    })();
+</script>
+}
